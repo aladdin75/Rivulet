@@ -1,0 +1,107 @@
+name: Build Rivulet tvOS IPA (FEL + Height Audio)
+
+on:
+  workflow_dispatch:
+    inputs:
+      enable_fel:
+        description: "Activar Dolby Vision Profile 7 FEL completo (--fel)"
+        required: false
+        type: boolean
+        default: true
+      enable_height_audio:
+        description: "Activar canales de altura TrueHD Atmos y DTS:X (--height-audio)"
+        required: false
+        type: boolean
+        default: true
+      strip_plugins:
+        description: "Eliminar extensiones (TopShelf) para evitar errores con Apple ID gratuita"
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  build-tvos-ipa:
+    runs-on: xcode-27
+    timeout-minutes: 60
+
+    steps:
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Verificar Xcode y SDK de tvOS
+        run: |
+          xcodebuild -version
+          if ! xcodebuild -showsdks | grep -q "appletvos"; then
+            echo "SDK de tvOS no encontrado, descargando plataforma..."
+            xcodebuild -downloadPlatform tvOS
+          fi
+          xcodebuild -showsdks | grep -i appletvos
+
+      - name: Preparar Secrets.swift
+        run: |
+          if [ ! -f "RivuletCore/Config/Secrets.swift" ]; then
+            cp RivuletCore/Config/Secrets.swift.template RivuletCore/Config/Secrets.swift
+          fi
+
+      - name: Activar banderas FEL y Height Audio (enthusiast-build.py)
+        env:
+          ENABLE_FEL: ${{ inputs.enable_fel }}
+          ENABLE_HEIGHT: ${{ inputs.enable_height_audio }}
+        run: |
+          FLAGS=""
+          if [ "$ENABLE_FEL" = "true" ]; then
+            FLAGS="$FLAGS --fel"
+          fi
+          if [ "$ENABLE_HEIGHT" = "true" ]; then
+            FLAGS="$FLAGS --height-audio"
+          fi
+          echo "Ejecutando: python3 Scripts/enthusiast-build.py $FLAGS"
+          python3 Scripts/enthusiast-build.py $FLAGS
+
+      - name: Compilar Rivulet para tvOS (Release sin firma)
+        run: |
+          xcodebuild build \
+            -project Rivulet.xcodeproj \
+            -scheme "Rivulet" \
+            -configuration Release \
+            -destination "generic/platform=tvOS" \
+            -derivedDataPath build/DerivedData \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            EXPANDED_CODE_SIGN_IDENTITY="" \
+            PROVISIONING_PROFILE_SPECIFIER=""
+
+      - name: Empaquetar archivo .ipa
+        env:
+          STRIP_PLUGINS: ${{ inputs.strip_plugins }}
+        run: |
+          APP_PATH=$(find build/DerivedData/Build/Products/Release-appletvos -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "Error: No se encontró el archivo .app compilado."
+            exit 1
+          fi
+
+          echo "Empaquetando: $APP_PATH"
+          rm -rf Payload Rivulet-tvOS.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+
+          if [ "$STRIP_PLUGINS" = "true" ]; then
+            echo "Eliminando PlugIns para compatibilidad con firma gratuita..."
+            rm -rf Payload/*.app/PlugIns
+          fi
+
+          zip -r -9 Rivulet-tvOS.ipa Payload
+          ls -lh Rivulet-tvOS.ipa
+
+      - name: Subir IPA como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rivulet-tvOS-FEL-Height-IPA
+          path: Rivulet-tvOS.ipa
+          retention-days: 14
