@@ -314,6 +314,8 @@ nonisolated struct PlexMetadata: Codable, Identifiable, Hashable, Sendable {
     var key: String?
     var guid: String?
     var type: String?             // "movie", "show", "season", "episode"
+    var subtype: String? = nil
+    var extraType: Int? = nil
     /// A playlist row's own id, unique per row even when a title repeats.
     var playlistItemID: Int? = nil
 
@@ -381,7 +383,8 @@ nonisolated struct PlexMetadata: Codable, Identifiable, Hashable, Sendable {
     var index: Int?               // Episode number in season
     var leafCount: Int?           // Total episodes (for shows/seasons)
     var viewedLeafCount: Int?     // Watched episodes
-    var childCount: Int?          // Number of seasons (for shows)
+    /// A show's seasons or a collection's items. Older servers send a collection's as a string.
+    @PlexLenientInt var childCount: Int?
 
     // MARK: - Watch Status
     var viewCount: Int?
@@ -560,6 +563,9 @@ nonisolated struct PlexMetadata: Codable, Identifiable, Hashable, Sendable {
 // MARK: - Computed Properties
 
 extension PlexMetadata {
+    /// PMS tags cinema trailers in a play queue. Server pre-rolls are untagged clips.
+    var isCinemaTrailer: Bool { type == "trailer" || subtype == "trailer" || extraType == 1 }
+
     /// Best-effort extraction of TMDB ID from the guid or Guid array
     nonisolated var tmdbId: Int? {
         // Try primary guid first

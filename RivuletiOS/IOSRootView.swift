@@ -14,8 +14,14 @@ struct IOSRootView: View {
     @AppStorage("iosLastTab") private var lastTab = "home"
     private var selectedTab: String {
         get { sceneTab ?? lastTab }
-        nonmutating set { sceneTab = newValue; lastTab = newValue }
+        nonmutating set {
+            if newValue != selectedTab { leftTab = (selectedTab, .now) }
+            sceneTab = newValue
+            lastTab = newValue
+        }
     }
+    /// The tab last switched away from, and when.
+    @State private var leftTab: (tab: String, at: Date)?
     /// The tab after Home: Discover, or the library picked in Account > Library.
     @AppStorage(IOSSecondTab.key) private var secondTab = IOSSecondTab.discover
     @AppStorage(IOSSecondTab.titleKey) private var secondTabStoredTitle = ""
@@ -183,6 +189,9 @@ struct IOSRootView: View {
             switch phase {
             case .background:
                 backgroundedAt = .now
+                // The app switcher snapshots at other widths, and a popover that lost its
+                // tab bar item to one crashes when it is presented again.
+                showingLibraryMenu = false
             case .active:
                 // The one foreground trigger: re-test a connection left for a while, then refetch stale content.
                 let longAway = backgroundedAt.map { Date.now.timeIntervalSince($0) > 5 * 60 } ?? false
@@ -218,6 +227,7 @@ struct IOSRootView: View {
         // library tabs vanish, and the one in use folds into the Library tab. Back at
         // regular width it returns to its own tab.
         .onChange(of: showsSidebarLibraries) { _, sidebar in
+            showingLibraryMenu = false
             if sidebar { placeLibraryTab() } else { foldSidebarTab() }
         }
         // Without Plex there is no Discover tab, at launch or after signing out: Home takes its place.
@@ -325,6 +335,12 @@ struct IOSRootView: View {
             // The tab view reports its starting selection once, unchanged, on first appearance.
             let startup = !tabViewReported && tab == selectedTab
             tabViewReported = true
+            // As the portrait sidebar closes on a pick, the tab view writes back the library just left,
+            // then the new one again (#983). Neither is a tap.
+            if let leftTab, Self.isSidebarTab(leftTab.tab), Self.isSidebarTab(selectedTab),
+               tab == leftTab.tab || tab == selectedTab, Date.now.timeIntervalSince(leftTab.at) < 0.5 {
+                return
+            }
             // A library the user dragged into the top bar is its own item: it selects, no menu.
             let ownItem = tabCustomization[tab: tab].tabBarVisibility == .visible
             if !startup, !ownItem, tab == "library" || Self.isSidebarTab(tab), showsSidebarLibraries, tabBarPlacement == .topBar {
